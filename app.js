@@ -3,13 +3,13 @@
 // ==========================================
 const GAS_API_URL = "https://script.google.com/a/*/macros/s/AKfycbwOgsBQJNuVwYdupntaTke6AxC57XYlWaKvxfed8nOZZkV3Cko8wupWobDZ0s1TU8URWA/exec";
 
-// --- 共用 API 呼叫模組 (取代 google.script.run) ---
+// --- 共用 API 呼叫模組 ---
 async function apiCall(action, payload = null) {
   try {
     const response = await fetch(GAS_API_URL, {
       method: "POST",
-      redirect: "follow", // 必填，讓 GAS 可以順利轉址
-      headers: { "Content-Type": "text/plain;charset=utf-8" }, // 必填，避開 CORS 預檢請求
+      redirect: "follow", 
+      headers: { "Content-Type": "text/plain;charset=utf-8" }, 
       body: JSON.stringify({ action: action, payload: payload })
     });
     
@@ -25,7 +25,7 @@ async function apiCall(action, payload = null) {
 }
 
 // ==========================================
-// 以下是原本的 UI 控制與業務邏輯
+// UI 控制與業務邏輯
 // ==========================================
 let editModal, authModalInstance, customAlertModalInstance, customConfirmModalInstance;
 let isSystemUnlocked = false; 
@@ -37,7 +37,9 @@ function toggleBtnLoading(btn, isLoading) {
     btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
     btn.disabled = true;
   } else {
-    btn.innerHTML = btn.dataset.originalText;
+    if (btn.dataset.originalText) {
+      btn.innerHTML = btn.dataset.originalText;
+    }
     btn.disabled = false;
   }
 }
@@ -88,7 +90,6 @@ function showAuthModal() {
   }
 }
 
-// 🔐 登入解鎖 (使用 Async/Await 重寫)
 async function submitAuth(btn) {
   const pwd = document.getElementById('authPassword').value;
   if(!pwd) return;
@@ -102,7 +103,6 @@ async function submitAuth(btn) {
       document.querySelectorAll('.auth-lock').forEach(el => el.classList.add('d-none'));
       document.querySelectorAll('.auth-content').forEach(el => el.classList.remove('d-none'));
       
-      // 解鎖成功後，一次抓取選單資料與排課列表
       initDropdowns();
       loadPendingClasses(); 
     } else {
@@ -116,7 +116,6 @@ async function submitAuth(btn) {
   }
 }
 
-// 初始化下拉選單
 async function initDropdowns() {
   try {
     const data = await apiCall("getInitData");
@@ -133,60 +132,107 @@ async function initDropdowns() {
   }
 }
 
-// 建立學生
 async function submitStudent(btn) {
-  const form = document.getElementById('studentForm');
-  if(!form.name.value) return customAlert("請輸入姓名");
-  toggleBtnLoading(btn, true);
   try {
-    const msg = await apiCall("addStudent", { name: form.name.value, social: form.social.value });
-    customAlert(msg); form.reset(); initDropdowns();
-  } catch(err) { customAlert("錯誤：" + err.message); }
-  toggleBtnLoading(btn, false);
-}
+    const form = document.getElementById('studentForm');
+    const name = form.querySelector('[name="name"]').value;
+    const social = form.querySelector('[name="social"]').value;
 
-// 建立方案
-function submitPackage(btn) {
-  const form = document.getElementById('packageForm');
-  if(!form.studentName.value || !form.date.value || !form.sessions.value || !form.price.value) return customAlert("請填寫完整資訊");
-  
-  customConfirm(`請確認訂單內容：\n學生：${form.studentName.value}\n堂數：${form.sessions.value}\n金額：$${form.price.value}\n確認建立？`, async () => {
+    if(!name) return customAlert("請輸入姓名");
+    
     toggleBtnLoading(btn, true);
-    try {
-      const msg = await apiCall("addPackage", { studentName: form.studentName.value, date: form.date.value, sessions: form.sessions.value, price: form.price.value });
-      customAlert(msg); form.reset();
-    } catch(err) { customAlert("錯誤：" + err.message); }
+    const msg = await apiCall("addStudent", { name: name, social: social });
+    customAlert(msg); 
+    form.reset(); 
+    initDropdowns();
+  } catch(err) { 
+    customAlert("錯誤：" + err.message); 
+  } finally {
     toggleBtnLoading(btn, false);
-  });
+  }
 }
 
-// 新增場館
+// ★★★ 強化版：建立購課訂單 (解決無反應問題) ★★★
+function submitPackage(btn) {
+  try {
+    const form = document.getElementById('packageForm');
+    // 使用 querySelector 確保手機瀏覽器 100% 能精準抓到欄位，避免默默當機
+    const studentName = form.querySelector('[name="studentName"]').value;
+    const date = form.querySelector('[name="date"]').value;
+    const sessions = form.querySelector('[name="sessions"]').value;
+    const price = form.querySelector('[name="price"]').value;
+
+    if(!studentName || !date || !sessions || !price) {
+      return customAlert("請填寫完整資訊");
+    }
+    
+    const confirmMsg = `請確認訂單內容：\n\n學生：${studentName}\n日期：${date}\n堂數：${sessions} 堂\n金額：$${price}\n\n確認建立嗎？`;
+    
+    customConfirm(confirmMsg, async () => {
+      toggleBtnLoading(btn, true);
+      try {
+        const payload = { 
+          studentName: studentName, 
+          date: date, 
+          sessions: sessions, 
+          price: price 
+        };
+        const msg = await apiCall("addPackage", payload);
+        customAlert(msg); 
+        form.reset();
+      } catch(err) { 
+        customAlert("寫入錯誤：" + err.message); 
+      } finally {
+        toggleBtnLoading(btn, false);
+      }
+    });
+  } catch(err) {
+    // 萬一有任何前端異常，強制顯示錯誤，不再裝死
+    customAlert("前端執行異常：" + err.message);
+  }
+}
+
 async function submitVenue(btn) {
-  const form = document.getElementById('venueForm');
-  if(!form.venueName.value) return customAlert("請輸入場館名稱");
-  toggleBtnLoading(btn, true);
   try {
-    const msg = await apiCall("addVenue", form.venueName.value);
-    customAlert(msg); form.reset(); initDropdowns();
-  } catch(err) { customAlert("錯誤：" + err.message); }
-  toggleBtnLoading(btn, false);
+    const form = document.getElementById('venueForm');
+    const venueName = form.querySelector('[name="venueName"]').value;
+    
+    if(!venueName) return customAlert("請輸入場館名稱");
+    
+    toggleBtnLoading(btn, true);
+    const msg = await apiCall("addVenue", venueName);
+    customAlert(msg); 
+    form.reset(); 
+    initDropdowns();
+  } catch(err) { 
+    customAlert("錯誤：" + err.message); 
+  } finally {
+    toggleBtnLoading(btn, false);
+  }
 }
 
-// 排課
 async function submitClass(btn) {
-  const form = document.getElementById('classForm');
-  if(!form.studentName.value || !form.date.value || !form.time.value) return customAlert("請填寫完整資訊");
-  
-  toggleBtnLoading(btn, true);
   try {
-    const res = await apiCall("addClassRecord", { studentName: form.studentName.value, date: form.date.value, time: form.time.value, venue: form.venue.value, venueFee: form.venueFee.value || 0 });
+    const form = document.getElementById('classForm');
+    const studentName = form.querySelector('[name="studentName"]').value;
+    const date = form.querySelector('[name="date"]').value;
+    const time = form.querySelector('[name="time"]').value;
+    const venue = form.querySelector('[name="venue"]').value;
+    const venueFee = form.querySelector('[name="venueFee"]').value || 0;
+
+    if(!studentName || !date || !time) return customAlert("請填寫完整資訊");
+    
+    toggleBtnLoading(btn, true);
+    const res = await apiCall("addClassRecord", { studentName, date, time, venue, venueFee });
     customAlert(res.message);
     if(res.success) { form.reset(); loadPendingClasses(); }
-  } catch(err) { customAlert("錯誤：" + err.message); }
-  toggleBtnLoading(btn, false);
+  } catch(err) { 
+    customAlert("錯誤：" + err.message); 
+  } finally {
+    toggleBtnLoading(btn, false);
+  }
 }
 
-// 載入列表
 async function loadPendingClasses() {
   if (!isSystemUnlocked) return;
   const container = document.getElementById('pendingClassesTable');
@@ -211,20 +257,30 @@ async function loadPendingClasses() {
         </div>
       </div>
     `).join('');
-  } catch(err) { container.innerHTML = `<div class="text-danger text-center py-3">載入失敗：${err.message}</div>`; }
+  } catch(err) { 
+    container.innerHTML = `<div class="text-danger text-center py-3">載入失敗：${err.message}</div>`; 
+  }
 }
 
 function markComplete(classId, btn) {
   customConfirm("確定要將這堂課標記為「已完成」嗎？", async () => {
     toggleBtnLoading(btn, true);
-    try { await apiCall("completeClass", classId); loadPendingClasses(); } 
-    catch(err) { customAlert("錯誤：" + err.message); toggleBtnLoading(btn, false); }
+    try { 
+      await apiCall("completeClass", classId); 
+      loadPendingClasses(); 
+    } catch(err) { 
+      customAlert("錯誤：" + err.message); 
+      toggleBtnLoading(btn, false); 
+    }
   });
 }
 
 function openEditModal(id, dt, tm, vnu, fee) {
-  document.getElementById('editClassId').value = id; document.getElementById('editClassDate').value = dt.replace(/\//g, "-");
-  document.getElementById('editClassTime').value = tm; document.getElementById('editClassVenue').value = vnu; document.getElementById('editClassVenueFee').value = fee;
+  document.getElementById('editClassId').value = id; 
+  document.getElementById('editClassDate').value = dt.replace(/\//g, "-");
+  document.getElementById('editClassTime').value = tm; 
+  document.getElementById('editClassVenue').value = vnu; 
+  document.getElementById('editClassVenueFee').value = fee;
   editModal.show();
 }
 
@@ -232,21 +288,32 @@ async function confirmEditClass(btn) {
   toggleBtnLoading(btn, true);
   try {
     const res = await apiCall("editClassRecord", {
-      id: document.getElementById('editClassId').value, date: document.getElementById('editClassDate').value,
-      time: document.getElementById('editClassTime').value, venue: document.getElementById('editClassVenue').value,
+      id: document.getElementById('editClassId').value, 
+      date: document.getElementById('editClassDate').value,
+      time: document.getElementById('editClassTime').value, 
+      venue: document.getElementById('editClassVenue').value,
       venueFee: document.getElementById('editClassVenueFee').value
     });
     customAlert(res.message);
     if(res.success) { editModal.hide(); loadPendingClasses(); }
-  } catch(err) { customAlert("錯誤：" + err.message); }
-  toggleBtnLoading(btn, false);
+  } catch(err) { 
+    customAlert("錯誤：" + err.message); 
+  } finally {
+    toggleBtnLoading(btn, false);
+  }
 }
 
 function deleteClassRecord(classId, btn) {
   customConfirm("確定要刪除這堂課嗎？\n日曆行程將一併移除。", async () => {
     toggleBtnLoading(btn, true);
-    try { const msg = await apiCall("deleteClass", classId); customAlert(msg); loadPendingClasses(); } 
-    catch(err) { customAlert("錯誤：" + err.message); toggleBtnLoading(btn, false); }
+    try { 
+      const msg = await apiCall("deleteClass", classId); 
+      customAlert(msg); 
+      loadPendingClasses(); 
+    } catch(err) { 
+      customAlert("錯誤：" + err.message); 
+      toggleBtnLoading(btn, false); 
+    }
   });
 }
 
@@ -257,7 +324,9 @@ async function loadAllStudentsStatus() {
     const list = await apiCall("getAllStudentsStatus");
     if(list.length === 0) { tbody.innerHTML = '<tr><td colspan="3" class="text-center text-muted">目前沒有資料</td></tr>'; return; }
     tbody.innerHTML = list.map(s => `<tr><td class="fw-bold">${s.name}</td><td class="text-muted">${s.completed} / ${s.bought}</td><td><b class="${s.remaining > 0 ? 'text-primary' : 'text-danger'}">${s.remaining}</b></td></tr>`).join('');
-  } catch(err) { tbody.innerHTML = `<tr><td colspan="3" class="text-danger text-center">失敗：${err.message}</td></tr>`; }
+  } catch(err) { 
+    tbody.innerHTML = `<tr><td colspan="3" class="text-danger text-center">失敗：${err.message}</td></tr>`; 
+  }
 }
 
 async function loadReportData(btn) {
